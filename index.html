@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <title>Hyper4</title>
+  <link rel="stylesheet" href="/styles/main.css" />
+</head>
+<body>
+  <div id="app">
+    <div id="lobby">
+      <h1>Hyper4</h1>
+      <p class="subtitle">4 players &bull; 5&times;5 grid &bull; 5 sec turns</p>
+      <div class="lobby-buttons">
+        <button id="btn-create">Create Game</button>
+        <button id="btn-join">Join Game</button>
+        <button id="btn-local">Local Game</button>
+      </div>
+      <div id="join-form" hidden>
+        <input id="room-input" type="text" placeholder="Room code" maxlength="6" autocomplete="off" />
+        <button id="btn-join-confirm">Join</button>
+      </div>
+      <div id="local-setup" hidden>
+        <p class="setup-title">Player Setup</p>
+        <div id="local-player-slots"></div>
+        <button id="btn-start-local">Start Game</button>
+      </div>
+      <div id="room-info" hidden>
+        <p>Room: <strong id="room-code"></strong></p>
+        <button id="btn-copy-code">Copy</button>
+        <div id="player-list"></div>
+        <button id="btn-start" hidden>Start Game</button>
+      </div>
+    </div>
+    <div id="game" hidden>
+      <div id="hud">
+        <div id="you-are" hidden></div>
+        <div id="player-indicators"></div>
+        <div id="turn-info"><span id="turn-dot"></span><span id="turn-text"></span></div>
+        <div id="timer-bar-container">
+          <div id="timer-bar"></div>
+        </div>
+      </div>
+      <div id="board"></div>
+      <div id="game-over">
+        <div id="game-over-message"></div>
+        <button id="btn-new-game">New Game</button>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

@@ -44,6 +44,15 @@ body {
   align-items: center;
 }
 
+#version-footer {
+  position: fixed;
+  bottom: 4px;
+  right: 8px;
+  font-size: 0.65rem;
+  color: var(--color-muted);
+  opacity: 0.5;
+}
+
 /* Lobby */
 #lobby {
   text-align: center;

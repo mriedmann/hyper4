@@ -55,18 +55,18 @@ There are exactly two action types:
 
 To prevent endless games, the board shrinks after turn 100:
 
-- At the start of turn 101, all cells in the outermost ring (row 0, row 4, col 0, col 4) become **blocked**
+- At the start of turn 101, the top row and right column become **blocked**
 - Blocked cells cannot be targeted by place or move actions
 - Any pieces on cells that become blocked are **removed** from the board (the player's `piecesPlaced` decreases accordingly, potentially returning them to placing phase)
-- The shrink reduces the playable area from 5x5 (25 cells) to 3x3 (9 cells)
-- The blocked ring consists of 16 cells: all cells where `row === 0 || row === 4 || col === 0 || col === 4`
+- The shrink reduces the playable area from 5x5 (25 cells) to 4x4 (16 cells)
+- The blocked cells are: all cells where `row === 0 || col === 4` (9 cells total)
 
 ### Draw Detection
 
 After the board shrinks, a draw check is performed:
 
 - If no player has won and no empty (non-blocked) cells remain on the board, the game ends in a **draw** (`winner: null`, `status: 'finished'`)
-- This can happen when all 9 inner cells are occupied by pieces from different players after the shrink
+- This can happen when all 16 inner cells are occupied by pieces from different players after the shrink
 - Draw is also checked after each subsequent action on the shrunk board: if a move fills the last empty cell without creating a 4-in-a-row, the game is a draw
 
 ### Disconnection (Online)

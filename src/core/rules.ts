@@ -164,7 +164,7 @@ export function applyShrink(state: GameState): GameState {
 function applyShrinkInPlace(state: GameState): void {
   for (let row = 0; row < BOARD_SIZE; row++) {
     for (let col = 0; col < BOARD_SIZE; col++) {
-      if (row === 0 || row === BOARD_SIZE - 1 || col === 0 || col === BOARD_SIZE - 1) {
+      if (row === 0 || col === BOARD_SIZE - 1) {
         state.blocked[row][col] = true;
         const piece = state.board[row][col];
         if (piece !== 0) {

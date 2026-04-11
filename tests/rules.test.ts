@@ -218,25 +218,33 @@ describe('player phase transitions', () => {
 });
 
 describe('applyShrink', () => {
-  function emptyBlocked(): boolean[][] {
-    return Array.from({ length: 5 }, () => Array(5).fill(false));
-  }
-
-  it('blocks all outer ring cells', () => {
+  it('blocks top row and right column', () => {
     const state = makePlayingState();
     const shrunk = applyShrink(state);
     for (let row = 0; row < 5; row++) {
       for (let col = 0; col < 5; col++) {
-        const isOuter = row === 0 || row === 4 || col === 0 || col === 4;
-        expect(shrunk.blocked[row][col]).toBe(isOuter);
+        const shouldBlock = row === 0 || col === 4;
+        expect(shrunk.blocked[row][col]).toBe(shouldBlock);
       }
     }
   });
 
+  it('leaves a 4x4 playable area (16 cells)', () => {
+    const state = makePlayingState();
+    const shrunk = applyShrink(state);
+    let playable = 0;
+    for (let row = 0; row < 5; row++) {
+      for (let col = 0; col < 5; col++) {
+        if (!shrunk.blocked[row][col]) playable++;
+      }
+    }
+    expect(playable).toBe(16);
+  });
+
   it('removes pieces on blocked cells', () => {
     const state = makePlayingState();
-    state.board[0][0] = 1; // outer ring
-    state.board[0][2] = 2; // outer ring
+    state.board[0][0] = 1; // top row (blocked)
+    state.board[0][2] = 2; // top row (blocked)
     state.players[0].piecesPlaced = 1;
     state.players[1].piecesPlaced = 1;
     const shrunk = applyShrink(state);
@@ -246,9 +254,18 @@ describe('applyShrink', () => {
     expect(shrunk.players[1].piecesPlaced).toBe(0);
   });
 
+  it('removes pieces on right column', () => {
+    const state = makePlayingState();
+    state.board[2][4] = 3; // right column (blocked)
+    state.players[2].piecesPlaced = 1;
+    const shrunk = applyShrink(state);
+    expect(shrunk.board[2][4]).toBe(0);
+    expect(shrunk.players[2].piecesPlaced).toBe(0);
+  });
+
   it('keeps pieces on inner cells', () => {
     const state = makePlayingState();
-    state.board[2][2] = 3;
+    state.board[2][2] = 3; // inner (row 1-4, col 0-3)
     state.players[2].piecesPlaced = 1;
     const shrunk = applyShrink(state);
     expect(shrunk.board[2][2]).toBe(3);
@@ -257,10 +274,9 @@ describe('applyShrink', () => {
 
   it('reverts player to placing phase when pieces are removed', () => {
     const state = makePlayingState();
-    // Player 1 has 4 pieces, 2 on outer ring
     state.players[0].piecesPlaced = 4;
-    state.board[0][0] = 1; // outer
-    state.board[0][1] = 1; // outer
+    state.board[0][0] = 1; // top row (blocked)
+    state.board[0][1] = 1; // top row (blocked)
     state.board[2][2] = 1; // inner
     state.board[2][3] = 1; // inner
     const shrunk = applyShrink(state);
@@ -283,10 +299,10 @@ describe('checkDraw', () => {
   function makeBlockedBoard(): { board: CellValue[][]; blocked: boolean[][] } {
     const board: CellValue[][] = Array.from({ length: 5 }, () => Array(5).fill(0));
     const blocked: boolean[][] = Array.from({ length: 5 }, () => Array(5).fill(false));
-    // Block outer ring
+    // Block top row and right column
     for (let row = 0; row < 5; row++) {
       for (let col = 0; col < 5; col++) {
-        if (row === 0 || row === 4 || col === 0 || col === 4) {
+        if (row === 0 || col === 4) {
           blocked[row][col] = true;
         }
       }
@@ -294,24 +310,23 @@ describe('checkDraw', () => {
     return { board, blocked };
   }
 
-  it('returns true when all inner cells are occupied', () => {
+  it('returns true when all playable cells are occupied', () => {
     const { board, blocked } = makeBlockedBoard();
-    // Fill all 9 inner cells
+    // Fill all 16 playable cells (rows 1-4, cols 0-3)
     let pid = 1;
-    for (let row = 1; row <= 3; row++) {
-      for (let col = 1; col <= 3; col++) {
-        board[row][col] = (pid % 4 + 1) as CellValue;
+    for (let row = 1; row <= 4; row++) {
+      for (let col = 0; col <= 3; col++) {
+        board[row][col] = ((pid % 4) + 1) as CellValue;
         pid++;
       }
     }
     expect(checkDraw(board, blocked)).toBe(true);
   });
 
-  it('returns false when there are empty inner cells', () => {
+  it('returns false when there are empty playable cells', () => {
     const { board, blocked } = makeBlockedBoard();
     board[1][1] = 1;
     board[1][2] = 2;
-    // rest of inner cells empty
     expect(checkDraw(board, blocked)).toBe(false);
   });
 
@@ -327,8 +342,8 @@ describe('board shrink integration', () => {
     const state = makePlayingState();
     const shrunk = applyShrink(state);
     const actions = getValidActions(shrunk, 1);
-    // Only 9 inner cells available
-    expect(actions).toHaveLength(9);
+    // 16 playable cells (4x4 area: rows 1-4, cols 0-3)
+    expect(actions).toHaveLength(16);
     for (const a of actions) {
       expect(a.type).toBe('place');
       if (a.type === 'place') {
@@ -340,8 +355,9 @@ describe('board shrink integration', () => {
   it('validateAction rejects placement on blocked cell', () => {
     const state = makePlayingState();
     const shrunk = applyShrink(state);
-    expect(validateAction(shrunk, 1, { type: 'place', target: { row: 0, col: 0 } })).toBe(false);
-    expect(validateAction(shrunk, 1, { type: 'place', target: { row: 2, col: 2 } })).toBe(true);
+    expect(validateAction(shrunk, 1, { type: 'place', target: { row: 0, col: 0 } })).toBe(false); // top row
+    expect(validateAction(shrunk, 1, { type: 'place', target: { row: 2, col: 4 } })).toBe(false); // right col
+    expect(validateAction(shrunk, 1, { type: 'place', target: { row: 2, col: 2 } })).toBe(true);  // inner
   });
 
   it('validateAction rejects move to blocked cell', () => {
@@ -352,54 +368,49 @@ describe('board shrink integration', () => {
     shrunk.board[2][1] = 1; shrunk.board[2][2] = 1;
     expect(validateAction(shrunk, 1, {
       type: 'move', from: { row: 1, col: 1 }, target: { row: 0, col: 0 }
-    })).toBe(false);
+    })).toBe(false); // top row
     expect(validateAction(shrunk, 1, {
       type: 'move', from: { row: 1, col: 1 }, target: { row: 3, col: 3 }
-    })).toBe(true);
+    })).toBe(true);  // inner
   });
 
   it('applyAction triggers shrink at turn 101', () => {
     const state = makePlayingState();
-    state.turnNumber = 100; // next applyAction will make it 101
-    state.board[0][0] = 1;
+    state.turnNumber = 100;
+    state.board[0][0] = 1; // top row — will be blocked
     state.players[0].piecesPlaced = 1;
-    // Place a piece on inner cell (action for player 1)
     const next = applyAction(state, { type: 'place', target: { row: 2, col: 2 } });
-    // Shrink should have happened
     expect(next.blocked[0][0]).toBe(true);
-    // Piece on outer ring should be removed
     expect(next.board[0][0]).toBe(0);
-    expect(next.players[0].piecesPlaced).toBe(1); // lost 1 from ring, gained 1 from placement
+    expect(next.players[0].piecesPlaced).toBe(1); // lost 1 from shrink, gained 1 from placement
   });
 
   it('skipTurn triggers shrink at turn 101', () => {
     const state = makePlayingState();
     state.turnNumber = 100;
-    state.board[4][4] = 2;
+    state.board[3][4] = 2; // right column — will be blocked
     state.players[1].piecesPlaced = 1;
     const next = skipTurn(state);
-    expect(next.blocked[4][4]).toBe(true);
-    expect(next.board[4][4]).toBe(0);
+    expect(next.blocked[3][4]).toBe(true);
+    expect(next.board[3][4]).toBe(0);
     expect(next.players[1].piecesPlaced).toBe(0);
   });
 
-  it('applyAction detects draw when last inner cell is filled', () => {
+  it('applyAction detects draw when last playable cell is filled', () => {
     const state = makePlayingState();
     const shrunk = applyShrink(state);
-    // Fill 8 of 9 inner cells, leave (3,3) empty
+    // Fill 15 of 16 playable cells, leave (4,3) empty
     let pid = 1;
-    for (let row = 1; row <= 3; row++) {
-      for (let col = 1; col <= 3; col++) {
-        if (row === 3 && col === 3) continue;
+    for (let row = 1; row <= 4; row++) {
+      for (let col = 0; col <= 3; col++) {
+        if (row === 4 && col === 3) continue;
         shrunk.board[row][col] = ((pid % 4) + 1) as CellValue;
         pid++;
       }
     }
-    // Player 1 places on the last empty cell (3,3)
     shrunk.currentPlayer = 1;
-    shrunk.players[0].piecesPlaced = 3; // placing phase
-    const next = applyAction(shrunk, { type: 'place', target: { row: 3, col: 3 } });
-    // Should be finished with no winner (draw), unless a 4-in-a-row was formed
+    shrunk.players[0].piecesPlaced = 3;
+    const next = applyAction(shrunk, { type: 'place', target: { row: 4, col: 3 } });
     if (next.winner === null) {
       expect(next.status).toBe('finished');
     }

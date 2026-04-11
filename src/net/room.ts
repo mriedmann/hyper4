@@ -9,13 +9,13 @@ export type NetworkEvent =
   | { type: 'player-assigned'; playerId: PlayerId }
   | { type: 'game-started'; state: GameState }
   | { type: 'state-update'; state: GameState }
-  | { type: 'game-over'; winner: PlayerId }
+  | { type: 'game-over'; winner: PlayerId | null }
   | { type: 'action-received'; playerId: PlayerId; action: Action };
 
 export interface NetworkManager {
   roomCode: string;
   broadcastState(state: GameState): void;
-  broadcastGameOver(winner: PlayerId): void;
+  broadcastGameOver(winner: PlayerId | null): void;
   sendAction(playerId: PlayerId, action: Action): void;
   disconnect(): void;
 }
@@ -84,7 +84,7 @@ export function createRoom(onEvent: (event: NetworkEvent) => void): NetworkManag
     broadcastState(state: GameState) {
       broadcast({ type: 'state-update', state });
     },
-    broadcastGameOver(winner: PlayerId) {
+    broadcastGameOver(winner: PlayerId | null) {
       broadcast({ type: 'game-over', winner });
     },
     sendAction() {

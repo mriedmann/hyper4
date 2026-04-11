@@ -5,6 +5,7 @@ export const BOARD_SIZE = 5;
 export const MAX_PIECES = 4;
 export const TURN_TIME_MS = 5000;
 export const PLAYER_COUNT = 4;
+export const SHRINK_AFTER_TURN = 100;
 
 export interface Pos {
   row: number;
@@ -25,6 +26,7 @@ export type GameStatus = 'waiting' | 'playing' | 'finished';
 
 export interface GameState {
   board: CellValue[][];
+  blocked: boolean[][];
   players: PlayerState[];
   currentPlayer: PlayerId;
   turnStartedAt: number;

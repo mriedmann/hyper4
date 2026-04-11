@@ -51,11 +51,23 @@ There are exactly two action types:
   - 12 diagonal (6 down-right + 6 down-left windows of length 4)
 - If a move creates a winning line, the game ends immediately. The current player is the winner, even though `currentPlayer` has already advanced to the next player in the state.
 
-### Draw / Stalemate
+### Board Shrink
 
-- There is no explicit draw condition
-- Games that exceed a maximum turn count (default 1000 in headless mode) are considered draws (`winner: null`)
-- In practice, the moving phase ensures the game state keeps changing
+To prevent endless games, the board shrinks after turn 100:
+
+- At the start of turn 101, all cells in the outermost ring (row 0, row 4, col 0, col 4) become **blocked**
+- Blocked cells cannot be targeted by place or move actions
+- Any pieces on cells that become blocked are **removed** from the board (the player's `piecesPlaced` decreases accordingly, potentially returning them to placing phase)
+- The shrink reduces the playable area from 5x5 (25 cells) to 3x3 (9 cells)
+- The blocked ring consists of 16 cells: all cells where `row === 0 || row === 4 || col === 0 || col === 4`
+
+### Draw Detection
+
+After the board shrinks, a draw check is performed:
+
+- If no player has won and no empty (non-blocked) cells remain on the board, the game ends in a **draw** (`winner: null`, `status: 'finished'`)
+- This can happen when all 9 inner cells are occupied by pieces from different players after the shrink
+- Draw is also checked after each subsequent action on the shrunk board: if a move fills the last empty cell without creating a 4-in-a-row, the game is a draw
 
 ### Disconnection (Online)
 
@@ -69,6 +81,7 @@ The canonical game state contains:
 | Field           | Type              | Description                                      |
 |-----------------|-------------------|--------------------------------------------------|
 | `board`         | `CellValue[][]`   | 5x5 grid, `0` = empty, `1-4` = player piece      |
+| `blocked`       | `boolean[][]`     | 5x5 grid, `true` = cell is blocked (after shrink) |
 | `players`       | `PlayerState[]`   | Array of 4 player states                          |
 | `currentPlayer` | `PlayerId`        | Which player's turn it is (1-4)                   |
 | `turnStartedAt` | `number`          | Timestamp (ms) when the current turn began         |
@@ -96,15 +109,25 @@ All state transitions are **immutable** - every action or skip returns a new sta
 2. Increment `piecesPlaced` if placing
 3. Check for win condition
 4. If win: set `winner`, set `status` to `'finished'`
-5. Increment `turnNumber`
-6. Advance `currentPlayer` to next player (1->2->3->4->1)
-7. Reset `turnStartedAt`
+5. If no win: check for draw (no empty non-blocked cells remain)
+6. If draw: set `winner` to `null`, set `status` to `'finished'`
+7. Increment `turnNumber`
+8. If `turnNumber` equals `SHRINK_AFTER_TURN + 1` (101): apply board shrink, then check win/draw again
+9. Advance `currentPlayer` to next player (1->2->3->4->1)
+10. Reset `turnStartedAt`
+
+### On board shrink:
+1. Mark all outer ring cells as blocked (`row === 0 || row === 4 || col === 0 || col === 4`)
+2. For each blocked cell that contains a piece: remove the piece and decrement that player's `piecesPlaced`
+3. Check for win condition (a shrink may leave a player with 4-in-a-row on the inner grid)
+4. If no win: check for draw (no empty non-blocked cells remain)
 
 ### On timeout (skip):
 1. Increment `turnNumber`
-2. Advance `currentPlayer` to next player
-3. Reset `turnStartedAt`
-4. Board and player states remain unchanged
+2. If `turnNumber` equals `SHRINK_AFTER_TURN + 1` (101): apply board shrink, then check win/draw
+3. Advance `currentPlayer` to next player
+4. Reset `turnStartedAt`
+5. Board and player states remain unchanged (except for shrink effects)
 
 ## Game Modes
 
@@ -211,6 +234,76 @@ The host is authoritative. All game logic runs on the host.
 | `MAX_PIECES`   | 4     | Pieces per player                 |
 | `TURN_TIME_MS` | 5000  | Turn time limit in milliseconds   |
 | `PLAYER_COUNT` | 4     | Number of players                 |
+| `SHRINK_AFTER_TURN` | 100 | Board shrinks after this turn number |
+
+## CNN Training Subproject (`training/`)
+
+A self-contained subproject for training CNN-based agents to play Hyper4 using an evolutionary strategy. Uses TensorFlow.js for both training (Node.js) and inference (browser).
+
+### State Encoding
+
+The board state is encoded as a tensor suitable for CNN input:
+
+- Shape: `[5, 5, 5]` — a 5x5 spatial grid with 5 binary feature planes
+- Plane 0: current player's pieces (1 where the current player has a piece, 0 elsewhere)
+- Plane 1: next player's pieces
+- Plane 2: player after next's pieces
+- Plane 3: last player's pieces
+- Plane 4: current player's phase (all 1s if in moving phase, all 0s if in placing phase)
+
+This relative encoding (from the perspective of the current player) means the network doesn't need to learn separate strategies per player slot.
+
+### Action Encoding
+
+Actions are encoded as indices into a flat action space:
+
+- **Place actions**: indices 0-24, mapping to board positions `row * 5 + col`
+- **Move actions**: indices 25-624, mapping to `25 + from_index * 24 + to_offset` where `from_index` is the source cell index and `to_offset` enumerates the 24 other cells
+
+The network outputs a probability distribution over all action indices. Invalid actions are masked to zero and the distribution is renormalized before sampling.
+
+### Network Architecture
+
+A small CNN appropriate for the 5x5 board:
+
+- Input: `[5, 5, 5]`
+- Conv2D (16 filters, 3x3, ReLU, same padding)
+- Conv2D (32 filters, 3x3, ReLU, same padding)
+- Flatten
+- Dense (64, ReLU)
+- Dense (action_space_size, softmax)
+
+The architecture is intentionally small for fast inference in the browser.
+
+### Evolutionary Training
+
+Training uses a simple evolutionary strategy (no backpropagation through gameplay):
+
+1. **Population**: maintain N agents (each with their own CNN weights)
+2. **Evaluation**: each agent plays multiple games against a mix of random agents and other population members
+3. **Fitness**: win rate across evaluation games
+4. **Selection**: top K agents survive to the next generation
+5. **Mutation**: survivors are cloned with Gaussian noise added to weights
+6. **Iteration**: repeat until convergence or generation limit
+
+This approach is chosen because:
+- The game has no differentiable reward signal (win/lose)
+- It requires no replay buffer or complex RL infrastructure
+- It parallelizes trivially across games
+- It produces agents that generalize well against diverse opponents
+
+### Exported Model
+
+Trained models are exported in TensorFlow.js `LayersModel` format (a `model.json` + weight shards). These can be loaded directly in the browser via `tf.loadLayersModel()` to power the in-game AI opponent.
+
+### Integration with Game
+
+The CNN agent implements the same `Agent` interface as all other agents:
+```
+pickAction(state, playerId, validActions) => Action
+```
+
+It encodes the state, runs a forward pass, masks invalid actions, and returns the highest-probability valid action. The `predict()` call in TensorFlow.js is synchronous, so the `Agent` interface does not need to change.
 
 ## Technology
 
@@ -223,3 +316,4 @@ The host is authoritative. All game logic runs on the host.
 | Networking  | PeerJS (WebRTC with cloud signaling server)  |
 | Hosting     | GitHub Pages (auto-deploy via GitHub Actions) |
 | Headless    | tsx (Node.js, zero browser dependencies)     |
+| ML          | TensorFlow.js (Node.js training + browser inference) |

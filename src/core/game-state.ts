@@ -13,6 +13,12 @@ export function createEmptyBoard(): CellValue[][] {
   );
 }
 
+export function createEmptyBlocked(): boolean[][] {
+  return Array.from({ length: BOARD_SIZE }, () =>
+    Array.from({ length: BOARD_SIZE }, () => false)
+  );
+}
+
 export function createInitialState(): GameState {
   const players = Array.from({ length: PLAYER_COUNT }, (_, i) => ({
     id: (i + 1) as PlayerId,
@@ -22,6 +28,7 @@ export function createInitialState(): GameState {
 
   return {
     board: createEmptyBoard(),
+    blocked: createEmptyBlocked(),
     players,
     currentPlayer: 1,
     turnStartedAt: 0,

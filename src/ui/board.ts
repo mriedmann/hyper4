@@ -61,6 +61,11 @@ export class BoardRenderer {
         cell.innerHTML = '';
         cell.className = 'cell';
 
+        if (state.blocked[row][col]) {
+          cell.classList.add('blocked');
+          continue;
+        }
+
         if (value !== 0) {
           const piece = document.createElement('div');
           piece.className = `piece p${value}`;
@@ -74,11 +79,11 @@ export class BoardRenderer {
           cell.classList.add('selected');
         }
 
-        if (isMyTurn && this.selectedPiece && value === 0) {
+        if (isMyTurn && this.selectedPiece && value === 0 && !state.blocked[row][col]) {
           cell.classList.add('valid-target');
         }
 
-        if (isMyTurn && phase === 'placing' && value === 0 && !this.selectedPiece) {
+        if (isMyTurn && phase === 'placing' && value === 0 && !this.selectedPiece && !state.blocked[row][col]) {
           cell.classList.add('valid-target');
         }
       }
@@ -88,6 +93,7 @@ export class BoardRenderer {
   private handleCellClick(row: number, col: number): void {
     if (!this.currentState || !this.onAction) return;
     if (this.currentState.status !== 'playing') return;
+    if (this.currentState.blocked[row][col]) return;
 
     const activePlayer = this.localPlayer ?? this.currentState.currentPlayer;
     if (this.localPlayer !== null && this.currentState.currentPlayer !== this.localPlayer) return;

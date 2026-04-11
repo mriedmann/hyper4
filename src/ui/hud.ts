@@ -72,9 +72,14 @@ export class HudRenderer {
         : `${name} turn — move a piece`;
       this.turnText.textContent = phaseText;
     } else if (state.status === 'finished') {
-      const winnerName = state.winner === this.localPlayer ? 'You' : PLAYER_NAMES[state.winner || 0];
-      this.turnText.textContent = `${winnerName} won!`;
-      this.turnDot.className = `turn-dot p${state.winner || state.currentPlayer}`;
+      if (state.winner) {
+        const winnerName = state.winner === this.localPlayer ? 'You' : PLAYER_NAMES[state.winner];
+        this.turnText.textContent = `${winnerName} won!`;
+        this.turnDot.className = `turn-dot p${state.winner}`;
+      } else {
+        this.turnText.textContent = 'Draw!';
+        this.turnDot.className = 'turn-dot';
+      }
     }
 
     this.timerBar.style.background = PLAYER_COLORS[state.currentPlayer] || '';

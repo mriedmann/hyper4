@@ -19,9 +19,9 @@ describe('GameRunner', () => {
     const results = runner.runBatch(100);
     expect(results).toHaveLength(100);
 
-    const winners = results.filter(r => r.winner !== null);
-    // Most games should have a winner
-    expect(winners.length).toBeGreaterThan(50);
+    // All games should terminate (with a winner or draw), not hit maxTurns
+    const finished = results.filter(r => r.winner !== null || r.turns < 1000);
+    expect(finished.length).toBe(100);
   });
 
   it('all games terminate within maxTurns', () => {

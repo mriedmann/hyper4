@@ -6,6 +6,7 @@ import {
   type CellValue,
   BOARD_SIZE,
   MAX_PIECES,
+  SHRINK_AFTER_TURN,
   getPlayerPhase,
 } from './types.js';
 import { cloneState } from './game-state.js';
@@ -22,7 +23,7 @@ export function getValidActions(state: GameState, playerId: PlayerId): Action[] 
   const emptyCells: Pos[] = [];
   for (let row = 0; row < BOARD_SIZE; row++) {
     for (let col = 0; col < BOARD_SIZE; col++) {
-      if (state.board[row][col] === 0) {
+      if (state.board[row][col] === 0 && !state.blocked[row][col]) {
         emptyCells.push({ row, col });
       }
     }
@@ -67,6 +68,7 @@ export function validateAction(
     const { row, col } = action.target;
     if (!isInBounds(row, col)) return false;
     if (state.board[row][col] !== 0) return false;
+    if (state.blocked[row][col]) return false;
     return true;
   }
 
@@ -77,6 +79,7 @@ export function validateAction(
     if (!isInBounds(target.row, target.col)) return false;
     if (state.board[from.row][from.col] !== playerId) return false;
     if (state.board[target.row][target.col] !== 0) return false;
+    if (state.blocked[target.row][target.col]) return false;
     if (from.row === target.row && from.col === target.col) return false;
     return true;
   }
@@ -100,9 +103,24 @@ export function applyAction(state: GameState, action: Action): GameState {
   if (winner !== null) {
     next.winner = winner;
     next.status = 'finished';
+  } else if (checkDraw(next.board, next.blocked)) {
+    next.status = 'finished';
   }
 
   next.turnNumber++;
+
+  // Apply shrink at turn 101
+  if (next.status !== 'finished' && next.turnNumber === SHRINK_AFTER_TURN + 1) {
+    applyShrinkInPlace(next);
+    const shrinkWinner = checkWin(next.board);
+    if (shrinkWinner !== null) {
+      next.winner = shrinkWinner;
+      next.status = 'finished';
+    } else if (checkDraw(next.board, next.blocked)) {
+      next.status = 'finished';
+    }
+  }
+
   next.currentPlayer = nextPlayer(next.currentPlayer);
   next.turnStartedAt = Date.now();
 
@@ -112,9 +130,65 @@ export function applyAction(state: GameState, action: Action): GameState {
 export function skipTurn(state: GameState): GameState {
   const next = cloneState(state);
   next.turnNumber++;
+
+  // Apply shrink at turn 101
+  if (next.turnNumber === SHRINK_AFTER_TURN + 1) {
+    applyShrinkInPlace(next);
+    const shrinkWinner = checkWin(next.board);
+    if (shrinkWinner !== null) {
+      next.winner = shrinkWinner;
+      next.status = 'finished';
+    } else if (checkDraw(next.board, next.blocked)) {
+      next.status = 'finished';
+    }
+  }
+
   next.currentPlayer = nextPlayer(next.currentPlayer);
   next.turnStartedAt = Date.now();
   return next;
+}
+
+/**
+ * Apply board shrink: block the outer ring, remove any pieces on blocked cells.
+ * Returns a new state (immutable).
+ */
+export function applyShrink(state: GameState): GameState {
+  const next = cloneState(state);
+  applyShrinkInPlace(next);
+  return next;
+}
+
+/**
+ * Apply board shrink in place (mutates the state).
+ */
+function applyShrinkInPlace(state: GameState): void {
+  for (let row = 0; row < BOARD_SIZE; row++) {
+    for (let col = 0; col < BOARD_SIZE; col++) {
+      if (row === 0 || row === BOARD_SIZE - 1 || col === 0 || col === BOARD_SIZE - 1) {
+        state.blocked[row][col] = true;
+        const piece = state.board[row][col];
+        if (piece !== 0) {
+          state.board[row][col] = 0;
+          const player = getPlayerState(state, piece as PlayerId);
+          player.piecesPlaced--;
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Check if the board is in a draw state: no empty non-blocked cells remain.
+ */
+export function checkDraw(board: CellValue[][], blocked: boolean[][]): boolean {
+  for (let row = 0; row < BOARD_SIZE; row++) {
+    for (let col = 0; col < BOARD_SIZE; col++) {
+      if (!blocked[row][col] && board[row][col] === 0) {
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 export function checkWin(board: CellValue[][]): PlayerId | null {

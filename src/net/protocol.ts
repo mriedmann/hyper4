@@ -5,4 +5,4 @@ export type NetMessage =
   | { type: 'game-start'; state: GameState }
   | { type: 'action-request'; action: Action; playerId: PlayerId }
   | { type: 'state-update'; state: GameState }
-  | { type: 'game-over'; winner: PlayerId };
+  | { type: 'game-over'; winner: PlayerId | null };

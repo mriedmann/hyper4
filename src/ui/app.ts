@@ -217,13 +217,17 @@ export class App {
     // Turn skipped - already handled by Game controller
   }
 
-  private onGameOver(winner: PlayerId): void {
+  private onGameOver(winner: PlayerId | null): void {
     this.clearAiTimer();
-    const names = ['', 'Red', 'Blue', 'Green', 'Yellow'];
-    const isMe = winner === this.localPlayer;
-    this.gameOverMsg.textContent = isMe && this.mode === 'online'
-      ? 'You win!'
-      : `${names[winner]} wins!`;
+    if (winner === null) {
+      this.gameOverMsg.textContent = 'Draw!';
+    } else {
+      const names = ['', 'Red', 'Blue', 'Green', 'Yellow'];
+      const isMe = winner === this.localPlayer;
+      this.gameOverMsg.textContent = isMe && this.mode === 'online'
+        ? 'You win!'
+        : `${names[winner]} wins!`;
+    }
     this.gameOverEl.classList.add('visible');
   }
 

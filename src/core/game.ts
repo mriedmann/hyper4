@@ -10,7 +10,7 @@ import { validateAction, applyAction, skipTurn } from './rules.js';
 export interface GameEvents {
   onStateChange(state: GameState): void;
   onTurnTimeout(playerId: PlayerId): void;
-  onGameOver(winner: PlayerId): void;
+  onGameOver(winner: PlayerId | null): void;
 }
 
 export class Game {
@@ -48,7 +48,7 @@ export class Game {
     this.clearTimer();
     this.state = applyAction(this.state, action);
 
-    if (this.state.status === 'finished' && this.state.winner) {
+    if (this.state.status === 'finished') {
       this.events.onGameOver(this.state.winner);
     } else {
       this.startTimer();
@@ -74,7 +74,13 @@ export class Game {
 
     this.events.onTurnTimeout(playerId);
     this.state = skipTurn(this.state);
-    this.startTimer();
+
+    if (this.state.status === 'finished') {
+      this.events.onGameOver(this.state.winner);
+    } else {
+      this.startTimer();
+    }
+
     this.events.onStateChange(this.state);
   }
 

@@ -348,6 +348,12 @@ button:active {
   background: var(--color-cell-hover);
 }
 
+.cell.blocked {
+  background: var(--color-bg);
+  cursor: default;
+  opacity: 0.3;
+}
+
 .cell.valid-target {
   background: var(--color-cell-hover);
 }

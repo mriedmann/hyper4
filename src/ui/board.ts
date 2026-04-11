@@ -42,6 +42,10 @@ export class BoardRenderer {
   }
 
   update(state: GameState): void {
+    // Clear selection when the turn changes (timeout, new player, etc.)
+    if (this.currentState && state.currentPlayer !== this.currentState.currentPlayer) {
+      this.selectedPiece = null;
+    }
     this.currentState = state;
     // In local/hot-seat mode (localPlayer === null), the current player always acts
     const activePlayer = this.localPlayer ?? state.currentPlayer;

@@ -1,5 +1,4 @@
 import type { GameState, PlayerId, Action } from '../core/types.js';
-import { PLAYER_COUNT } from '../core/types.js';
 import { Game } from '../core/game.js';
 import { getValidActions } from '../core/rules.js';
 import { BoardRenderer } from './board.js';
@@ -9,6 +8,7 @@ import { randomAgent } from '../ai/random-agent.js';
 import { TacticalAgent } from '../ai/tactical-agent.js';
 import type { Agent } from '../ai/agent.js';
 import type { NetworkManager } from '../net/room.js';
+import { computeAiSlots } from '../net/ai-slots.js';
 
 // Resolve model URL relative to the Vite base so it works both on / and /hyper4/
 const MODEL_URL = `${import.meta.env.BASE_URL}models/best/model.json`;
@@ -24,11 +24,13 @@ export class App {
   private localPlayer: PlayerId | null = null;
   private isHost = false;
   private network: NetworkManager | null = null;
-  private mode: 'local' | 'online' = 'local';
+  // Connected human PlayerIds (from the host's perspective; joiners get the
+  // final AI set from the game-start message)
+  private connectedPlayers = new Set<PlayerId>();
+  // AI-controlled slots — determined at game-start, valid for both host and joiners
   private aiPlayers = new Set<PlayerId>();
   private aiTimerHandle: ReturnType<typeof setTimeout> | null = null;
-  // Default AI: tactical-random (won't block known threats without this).
-  // Upgraded to tactical-CNN after async model load.
+  // Default AI: tactical-random. Upgraded to tactical-CNN after async model load.
   private aiAgent: Agent = new TacticalAgent(randomAgent);
   private cnnLoaded = false;
 
@@ -45,60 +47,122 @@ export class App {
     });
   }
 
-  private async handleLobbyAction(action: { type: string; roomCode?: string; aiPlayers?: Set<PlayerId> }): Promise<void> {
-    if (action.type === 'local') {
-      this.startLocalGame(action.aiPlayers ?? new Set());
-    } else if (action.type === 'create') {
-      await this.createOnlineGame();
+  private async handleLobbyAction(action: { type: string; roomCode?: string }): Promise<void> {
+    if (action.type === 'create') {
+      await this.createRoom();
     } else if (action.type === 'join' && 'roomCode' in action) {
-      await this.joinOnlineGame(action.roomCode!);
+      await this.joinExistingRoom(action.roomCode!);
     } else if (action.type === 'start') {
-      this.startOnlineGame();
+      await this.startGameAsHost();
     }
   }
 
-  private async startLocalGame(aiPlayers: Set<PlayerId>): Promise<void> {
-    this.mode = 'local';
-    this.localPlayer = 1;
+  private async createRoom(): Promise<void> {
+    const { createRoom } = await import('../net/room.js');
     this.isHost = true;
-    this.aiPlayers = aiPlayers;
+    this.localPlayer = 1;
+    this.connectedPlayers = new Set([1]);
 
-    // Load the CNN agent on first local game with AI players.
-    // Wrap in TacticalAgent so obvious tactical moves (win-now, block) are
-    // always played regardless of what the CNN's policy says. If loading
-    // fails we keep the default tactical-random agent.
-    if (aiPlayers.size > 0 && !this.cnnLoaded) {
-      this.cnnLoaded = true;
-      const { loadCnnAgent } = await import('../ai/load-cnn-agent.js');
-      const cnn = await loadCnnAgent(MODEL_URL);
-      if (cnn) this.aiAgent = new TacticalAgent(cnn);
-    }
+    this.network = createRoom((event) => {
+      if (event.type === 'player-joined') {
+        this.connectedPlayers = new Set(event.connectedPlayers);
+        this.lobby.updatePlayers(event.connectedPlayers);
+      } else if (event.type === 'state-update') {
+        this.handleNetworkState(event.state);
+      } else if (event.type === 'action-received') {
+        this.game?.submitAction(event.playerId, event.action);
+      }
+    });
+
+    // Kick off CNN load in the background so it's ready by the time we start
+    this.ensureCnnLoaded();
+
+    this.lobby.showRoom(this.network.roomCode, true);
+    this.lobby.updatePlayers([1]);
+  }
+
+  private async joinExistingRoom(roomCode: string): Promise<void> {
+    const { joinRoom } = await import('../net/room.js');
+    this.isHost = false;
+
+    this.network = joinRoom(roomCode, (event) => {
+      if (event.type === 'player-assigned') {
+        this.localPlayer = event.playerId;
+      } else if (event.type === 'player-joined') {
+        this.lobby.updatePlayers(event.connectedPlayers);
+      } else if (event.type === 'game-started') {
+        this.aiPlayers = new Set(event.aiSlots);
+        this.enterGame(event.state);
+      } else if (event.type === 'state-update') {
+        this.handleNetworkState(event.state);
+      } else if (event.type === 'game-over') {
+        this.onGameOver(event.winner);
+      }
+    });
+
+    this.lobby.showRoom(roomCode, false);
+  }
+
+  private async startGameAsHost(): Promise<void> {
+    if (!this.network || !this.isHost) return;
+
+    // Ensure CNN is loaded before the first AI turn (safe even if already loaded)
+    await this.ensureCnnLoaded();
+
+    this.aiPlayers = computeAiSlots(this.connectedPlayers);
 
     this.game = new Game({
       onStateChange: (state) => {
         this.render(state);
+        this.network?.broadcastState(state);
         this.scheduleAiMove(state);
       },
       onTurnTimeout: (pid) => this.onTimeout(pid),
-      onGameOver: (winner) => this.onGameOver(winner),
+      onGameOver: (winner) => {
+        this.network?.broadcastGameOver(winner);
+        this.onGameOver(winner);
+      },
     });
 
-    this.board.setLocalPlayer(null); // Hot-seat for human players
-    this.hud.setLocalPlayer(null);
-    this.hud.setAiPlayers(aiPlayers);
+    // Send game-start BEFORE game.start() so joiners receive the AI set before
+    // the first state-update arrives. We need a pre-started state snapshot with
+    // status='playing' so joiners don't get confused.
+    const initialState = this.game.getState() as GameState;
+    const startSnapshot: GameState = { ...initialState, status: 'playing', turnNumber: 1 };
+    this.network.startGame(startSnapshot, [...this.aiPlayers]);
+    this.game.start();
+    this.enterGame(this.game.getState() as GameState);
+  }
+
+  private enterGame(state: GameState): void {
+    this.board.setLocalPlayer(this.localPlayer);
+    this.hud.setLocalPlayer(this.localPlayer);
+    this.hud.setAiPlayers(this.aiPlayers);
     this.board.setActionCallback((action) => this.handleAction(action));
     this.lobby.hide();
     this.gameEl.hidden = false;
     this.gameOverEl.classList.remove('visible');
-    this.game.start();
+    this.render(state);
+    // Trigger initial AI move if game starts on an AI turn (shouldn't normally
+    // happen since player 1 is always human, but safe to handle)
+    this.scheduleAiMove(state);
+  }
+
+  private async ensureCnnLoaded(): Promise<void> {
+    if (this.cnnLoaded) return;
+    this.cnnLoaded = true;
+    const { loadCnnAgent } = await import('../ai/load-cnn-agent.js');
+    const cnn = await loadCnnAgent(MODEL_URL);
+    if (cnn) this.aiAgent = new TacticalAgent(cnn);
   }
 
   private scheduleAiMove(state: GameState): void {
     this.clearAiTimer();
+    if (!this.isHost) return;
     if (state.status !== 'playing') return;
     if (!this.aiPlayers.has(state.currentPlayer)) return;
 
-    // Small delay so the human can see what's happening
+    // Small delay so humans can follow what's happening
     this.aiTimerHandle = setTimeout(() => {
       if (!this.game) return;
       const current = this.game.getState();
@@ -120,111 +184,39 @@ export class App {
     }
   }
 
-  private async createOnlineGame(): Promise<void> {
-    const { createRoom } = await import('../net/room.js');
-    this.mode = 'online';
-    this.isHost = true;
-    this.localPlayer = 1;
-
-    this.network = createRoom((event) => {
-      if (event.type === 'player-joined') {
-        this.lobby.updatePlayers(event.connectedPlayers);
-      } else if (event.type === 'state-update') {
-        this.handleNetworkState(event.state);
-      } else if (event.type === 'action-received') {
-        this.game?.submitAction(event.playerId, event.action);
-      }
-    });
-
-    this.lobby.showRoom(this.network.roomCode, true);
-    this.lobby.updatePlayers([1]);
-  }
-
-  private async joinOnlineGame(roomCode: string): Promise<void> {
-    const { joinRoom } = await import('../net/room.js');
-    this.mode = 'online';
-    this.isHost = false;
-
-    let gameStarted = false;
-
-    this.network = joinRoom(roomCode, (event) => {
-      if (event.type === 'player-assigned') {
-        this.localPlayer = event.playerId;
-      } else if (event.type === 'player-joined') {
-        this.lobby.updatePlayers(event.connectedPlayers);
-      } else if (event.type === 'state-update') {
-        if (!gameStarted && event.state.status === 'playing') {
-          gameStarted = true;
-          this.lobby.hide();
-          this.gameEl.hidden = false;
-          this.gameOverEl.classList.remove('visible');
-          this.board.setLocalPlayer(this.localPlayer);
-          this.hud.setLocalPlayer(this.localPlayer);
-          this.board.setActionCallback((action) => this.handleAction(action));
-        }
-        this.handleNetworkState(event.state);
-      } else if (event.type === 'game-over') {
-        this.onGameOver(event.winner);
-      }
-    });
-
-    this.lobby.showRoom(roomCode, false);
-  }
-
-  private startOnlineGame(): void {
-    if (!this.network || !this.isHost) return;
-
-    this.game = new Game({
-      onStateChange: (state) => {
-        this.render(state);
-        this.network?.broadcastState(state);
-      },
-      onTurnTimeout: (pid) => this.onTimeout(pid),
-      onGameOver: (winner) => {
-        this.network?.broadcastGameOver(winner);
-        this.onGameOver(winner);
-      },
-    });
-
-    this.board.setLocalPlayer(this.localPlayer);
-    this.hud.setLocalPlayer(this.localPlayer);
-    this.board.setActionCallback((action) => this.handleAction(action));
-    this.lobby.hide();
-    this.gameEl.hidden = false;
-    this.gameOverEl.classList.remove('visible');
-    this.game.start();
-  }
-
   private handleNetworkState(state: GameState): void {
     if (this.isHost) return;
-    this.render(state);
+    // Joiners enter the game UI when the first playing state arrives (in case
+    // a game-start message was missed; normally enterGame already ran)
+    if (this.gameEl.hidden && state.status === 'playing') {
+      this.enterGame(state);
+    } else {
+      this.render(state);
+    }
     if (state.status === 'finished' && state.winner) {
       this.onGameOver(state.winner);
     }
   }
 
   private handleAction(action: Action): void {
-    // Non-host online players: send action to host over the network
-    if (this.mode === 'online' && !this.isHost) {
-      if (this.network && this.localPlayer) {
+    if (!this.localPlayer) return;
+
+    // Non-host: route action through the host
+    if (!this.isHost) {
+      if (this.network) {
         this.network.sendAction(this.localPlayer, action);
         this.board.clearSelection();
       }
       return;
     }
 
-    // Local and host modes need a Game instance
+    // Host: must have a game instance, and it must be the host's turn
     if (!this.game) return;
     const currentPlayer = this.game.getState().currentPlayer;
+    if (currentPlayer !== this.localPlayer) return;
+    if (this.aiPlayers.has(currentPlayer)) return; // shouldn't happen
 
-    // Block human input during AI turns
-    if (this.aiPlayers.has(currentPlayer)) return;
-
-    if (this.mode === 'local') {
-      this.game.submitAction(currentPlayer, action);
-    } else {
-      this.game.submitAction(this.localPlayer!, action);
-    }
+    this.game.submitAction(this.localPlayer, action);
     this.board.clearSelection();
   }
 
@@ -233,8 +225,8 @@ export class App {
     this.hud.update(state);
   }
 
-  private onTimeout(playerId: PlayerId): void {
-    // Turn skipped - already handled by Game controller
+  private onTimeout(_playerId: PlayerId): void {
+    // Turn skipped — already handled by Game controller
   }
 
   private onGameOver(winner: PlayerId | null): void {
@@ -244,9 +236,7 @@ export class App {
     } else {
       const names = ['', 'Red', 'Blue', 'Green', 'Yellow'];
       const isMe = winner === this.localPlayer;
-      this.gameOverMsg.textContent = isMe && this.mode === 'online'
-        ? 'You win!'
-        : `${names[winner]} wins!`;
+      this.gameOverMsg.textContent = isMe ? 'You win!' : `${names[winner]} wins!`;
     }
     this.gameOverEl.classList.add('visible');
   }
@@ -258,6 +248,9 @@ export class App {
     this.network?.disconnect();
     this.network = null;
     this.aiPlayers.clear();
+    this.connectedPlayers.clear();
+    this.localPlayer = null;
+    this.isHost = false;
     this.gameEl.hidden = true;
     this.gameOverEl.classList.remove('visible');
     this.lobby.show();

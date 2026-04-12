@@ -131,25 +131,22 @@ All state transitions are **immutable** - every action or skip returns a new sta
 
 ## Game Modes
 
-### Local (Hot-Seat)
+### Play Mode (Online with optional AI fill)
 
-- All players share a single device
-- The board accepts input from whoever's turn it is
-- Any player slot can be toggled between Human and AI
-- Default: Player 1 human, Players 2-4 AI
-- AI players use a **tactical agent** that:
+There is a single play mode. The game always has 4 slots; any slot not occupied by a human is filled by an AI agent.
+
+- The host creates a room and receives a 6-character room code
+- Other humans can join via the room code (up to 3 joiners, since the host is always player 1)
+- The host can start the game at any time. All unfilled slots become AI players
+- For solo play (1 human + 3 AI), the host simply starts immediately without sharing the code
+- AI players run on the host (the host is authoritative over the game state) and use a **tactical agent** that:
   1. If a winning move (4-in-a-row) exists for the current player, plays it
   2. Otherwise, if any opponent has a winning move available on their next turn, plays a move that blocks it
   3. Otherwise, delegates to an inner agent (the trained CNN if a bundled model is available, otherwise random)
-- The CNN model (`public/models/best/`) and TensorFlow.js library are loaded dynamically on first local game start (not at initial page load) to keep the initial bundle small
+- The CNN model (`public/models/best/`) and TensorFlow.js library are loaded dynamically on first game start (not at initial page load) to keep the initial bundle small
 - AI moves are delayed by 400ms for visibility
-
-### Online (P2P)
-
-- One player creates a room (becomes host, assigned Player 1)
-- Other players join via a 6-character room code
-- All 4 players must be connected before the game can start
 - Communication is peer-to-peer via WebRTC (PeerJS for signaling)
+- Joiners see AI-controlled slots in the lobby as soon as the host starts the game (marked "AI" in the HUD)
 
 ### Headless (AI Training)
 
@@ -196,7 +193,7 @@ The `Agent` interface is synchronous. Agents receive the full readonly game stat
 
 - `board.ts` - CSS Grid board rendering, touch interaction
 - `hud.ts` - Timer bar, player indicators, turn info
-- `lobby.ts` - Room creation/joining, player setup for local games
+- `lobby.ts` - Room creation/joining
 - `app.ts` - Top-level orchestrator connecting all layers
 
 Touch interaction:
@@ -217,7 +214,8 @@ The host is authoritative. All game logic runs on the host.
 | Message           | Direction       | Description                           |
 |-------------------|-----------------|---------------------------------------|
 | `player-assign`   | Host -> Joiner  | Assigns a PlayerId to a newly joined peer |
-| `game-start`      | Host -> All     | (reserved, currently unused)          |
+| `lobby-update`    | Host -> All     | Informs joiners which slots are human-connected vs still open |
+| `game-start`      | Host -> All     | Sent when the host starts the game; includes the set of AI-filled slots |
 | `action-request`  | Joiner -> Host  | Joiner submits an action for validation |
 | `state-update`    | Host -> All     | Full game state broadcast after each turn |
 | `game-over`       | Host -> All     | Declares the winner                   |

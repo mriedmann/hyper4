@@ -15,21 +15,17 @@
       <div class="lobby-buttons">
         <button id="btn-create">Create Game</button>
         <button id="btn-join">Join Game</button>
-        <button id="btn-local">Local Game</button>
       </div>
       <div id="join-form" hidden>
         <input id="room-input" type="text" placeholder="Room code" maxlength="6" autocomplete="off" />
         <button id="btn-join-confirm">Join</button>
       </div>
-      <div id="local-setup" hidden>
-        <p class="setup-title">Player Setup</p>
-        <div id="local-player-slots"></div>
-        <button id="btn-start-local">Start Game</button>
-      </div>
       <div id="room-info" hidden>
+        <p>Share this code to invite up to 3 friends. Empty slots will be filled by AI.</p>
         <p>Room: <strong id="room-code"></strong></p>
         <button id="btn-copy-code">Copy</button>
         <div id="player-list"></div>
+        <p class="hint" id="start-hint">You can start with any number of players.</p>
         <button id="btn-start" hidden>Start Game</button>
       </div>
     </div>

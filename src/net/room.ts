@@ -7,13 +7,15 @@ import { PLAYER_COUNT } from '../core/types.js';
 export type NetworkEvent =
   | { type: 'player-joined'; connectedPlayers: PlayerId[] }
   | { type: 'player-assigned'; playerId: PlayerId }
-  | { type: 'game-started'; state: GameState }
+  | { type: 'game-started'; state: GameState; aiSlots: PlayerId[] }
   | { type: 'state-update'; state: GameState }
   | { type: 'game-over'; winner: PlayerId | null }
   | { type: 'action-received'; playerId: PlayerId; action: Action };
 
 export interface NetworkManager {
   roomCode: string;
+  /** Host-only: broadcast that the game is starting. aiSlots are the PlayerIds that the host will play as AI. */
+  startGame(state: GameState, aiSlots: PlayerId[]): void;
   broadcastState(state: GameState): void;
   broadcastGameOver(winner: PlayerId | null): void;
   sendAction(playerId: PlayerId, action: Action): void;
@@ -48,6 +50,14 @@ export function createRoom(onEvent: (event: NetworkEvent) => void): NetworkManag
     }
   };
 
+  const announceLobby = () => {
+    const connectedPlayers = getConnectedPlayers();
+    // Notify host UI
+    onEvent({ type: 'player-joined', connectedPlayers });
+    // Notify all joiners so they can see who else is in the room
+    broadcast({ type: 'lobby-update', connectedPlayers });
+  };
+
   peer.on('connection', (conn) => {
     if (nextPlayerId > PLAYER_COUNT) {
       conn.close();
@@ -60,7 +70,7 @@ export function createRoom(onEvent: (event: NetworkEvent) => void): NetworkManag
     conn.on('open', () => {
       connections.set(conn.peer, { conn, playerId });
       conn.send({ type: 'player-assign', playerId } satisfies NetMessage);
-      onEvent({ type: 'player-joined', connectedPlayers: getConnectedPlayers() });
+      announceLobby();
     });
 
     conn.on('data', (data) => {
@@ -75,12 +85,15 @@ export function createRoom(onEvent: (event: NetworkEvent) => void): NetworkManag
 
     conn.on('close', () => {
       connections.delete(conn.peer);
-      onEvent({ type: 'player-joined', connectedPlayers: getConnectedPlayers() });
+      announceLobby();
     });
   });
 
   return {
     roomCode,
+    startGame(state: GameState, aiSlots: PlayerId[]) {
+      broadcast({ type: 'game-start', state, aiSlots });
+    },
     broadcastState(state: GameState) {
       broadcast({ type: 'state-update', state });
     },
@@ -117,9 +130,10 @@ export function joinRoom(
       const msg = data as NetMessage;
       if (msg.type === 'player-assign') {
         onEvent({ type: 'player-assigned', playerId: msg.playerId });
-        onEvent({ type: 'player-joined', connectedPlayers: [1, msg.playerId] });
+      } else if (msg.type === 'lobby-update') {
+        onEvent({ type: 'player-joined', connectedPlayers: msg.connectedPlayers });
       } else if (msg.type === 'game-start') {
-        onEvent({ type: 'game-started', state: msg.state });
+        onEvent({ type: 'game-started', state: msg.state, aiSlots: msg.aiSlots });
       } else if (msg.type === 'state-update') {
         onEvent({ type: 'state-update', state: msg.state });
       } else if (msg.type === 'game-over') {
@@ -134,6 +148,9 @@ export function joinRoom(
 
   return {
     roomCode,
+    startGame() {
+      // Only host starts the game
+    },
     broadcastState() {
       // Only host broadcasts
     },

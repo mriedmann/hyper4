@@ -6,7 +6,11 @@ import { BoardRenderer } from './board.js';
 import { HudRenderer } from './hud.js';
 import { LobbyUI } from './lobby.js';
 import { randomAgent } from '../ai/random-agent.js';
+import type { Agent } from '../ai/agent.js';
 import type { NetworkManager } from '../net/room.js';
+
+// Resolve model URL relative to the Vite base so it works both on / and /hyper4/
+const MODEL_URL = `${import.meta.env.BASE_URL}models/best/model.json`;
 
 export class App {
   private game: Game | null = null;
@@ -22,6 +26,8 @@ export class App {
   private mode: 'local' | 'online' = 'local';
   private aiPlayers = new Set<PlayerId>();
   private aiTimerHandle: ReturnType<typeof setTimeout> | null = null;
+  private aiAgent: Agent = randomAgent;
+  private cnnLoaded = false;
 
   constructor() {
     this.gameEl = document.getElementById('game')!;
@@ -48,11 +54,20 @@ export class App {
     }
   }
 
-  private startLocalGame(aiPlayers: Set<PlayerId>): void {
+  private async startLocalGame(aiPlayers: Set<PlayerId>): Promise<void> {
     this.mode = 'local';
     this.localPlayer = 1;
     this.isHost = true;
     this.aiPlayers = aiPlayers;
+
+    // Load the CNN agent on first local game with AI players.
+    // Falls back to random if loading fails.
+    if (aiPlayers.size > 0 && !this.cnnLoaded) {
+      this.cnnLoaded = true;
+      const { loadCnnAgent } = await import('../ai/load-cnn-agent.js');
+      const cnn = await loadCnnAgent(MODEL_URL);
+      if (cnn) this.aiAgent = cnn;
+    }
 
     this.game = new Game({
       onStateChange: (state) => {
@@ -88,7 +103,7 @@ export class App {
       const validActions = getValidActions(current, current.currentPlayer);
       if (validActions.length === 0) return;
 
-      const action = randomAgent.pickAction(current, current.currentPlayer, validActions);
+      const action = this.aiAgent.pickAction(current, current.currentPlayer, validActions);
       this.game.submitAction(current.currentPlayer, action);
     }, 400);
   }

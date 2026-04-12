@@ -117,9 +117,9 @@ All state transitions are **immutable** - every action or skip returns a new sta
 10. Reset `turnStartedAt`
 
 ### On board shrink:
-1. Mark all outer ring cells as blocked (`row === 0 || row === 4 || col === 0 || col === 4`)
+1. Mark top row and right column cells as blocked (`row === 0 || col === 4`)
 2. For each blocked cell that contains a piece: remove the piece and decrement that player's `piecesPlaced`
-3. Check for win condition (a shrink may leave a player with 4-in-a-row on the inner grid)
+3. Check for win condition (a shrink may leave a player with 4-in-a-row on the playable area)
 4. If no win: check for draw (no empty non-blocked cells remain)
 
 ### On timeout (skip):
@@ -137,7 +137,8 @@ All state transitions are **immutable** - every action or skip returns a new sta
 - The board accepts input from whoever's turn it is
 - Any player slot can be toggled between Human and AI
 - Default: Player 1 human, Players 2-4 AI
-- AI players use a configurable `Agent` (currently random)
+- AI players use a trained CNN agent if a bundled model is available, otherwise fall back to the random agent
+- The CNN model (`public/models/best/`) and TensorFlow.js library are loaded dynamically on first local game start (not at initial page load) to keep the initial bundle small
 - AI moves are delayed by 400ms for visibility
 
 ### Online (P2P)
@@ -181,6 +182,9 @@ net/     P2P networking. Depends on core/.
 - `agent.ts` - `Agent` interface: `pickAction(state, playerId, validActions) => Action`
 - `random-agent.ts` - Baseline agent that picks a random valid action
 - `runner.ts` - `GameRunner` for headless batch execution
+- `encoding.ts` - State/action encoding for ML models (pure TypeScript, no ML dependencies)
+- `cnn-agent.ts` - Agent backed by a TensorFlow.js model; only imported when a CNN model is loaded (avoids pulling TF.js into headless/Node.js usage)
+- `load-cnn-agent.ts` - Async helper that dynamically imports TF.js and loads the bundled model from a URL
 
 The `Agent` interface is synchronous. Agents receive the full readonly game state, their player ID, and a pre-computed list of valid actions. They return one action.
 

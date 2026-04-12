@@ -45,15 +45,27 @@ export function createModel(): tf.LayersModel {
 
 /**
  * Clone a model's weights into a new model instance.
+ *
+ * Note: tensors returned by getWeights() are the model's live internal
+ * tensors - we must NOT dispose them. setWeights() copies data via
+ * assign(), so the cloned tensors we passed in can be disposed.
  */
 export function cloneModelWeights(source: tf.LayersModel): tf.LayersModel {
   const target = createModel();
-  target.setWeights(source.getWeights().map((w) => w.clone()));
+  const clones = source.getWeights().map((w) => w.clone());
+  target.setWeights(clones);
+  clones.forEach((c) => c.dispose());
   return target;
 }
 
 /**
  * Mutate a model's weights in-place by adding Gaussian noise.
+ *
+ * Note: tensors from getWeights() are the model's internal tensors.
+ * setWeights() uses assign() which copies values; after that the
+ * `mutated` tensors are no longer referenced and can be disposed.
+ * The original tensors from getWeights() MUST NOT be disposed - they
+ * are still held by the model's LayerVariable instances.
  */
 export function mutateWeights(model: tf.LayersModel, sigma: number): void {
   const weights = model.getWeights();
@@ -64,6 +76,5 @@ export function mutateWeights(model: tf.LayersModel, sigma: number): void {
     return result;
   });
   model.setWeights(mutated);
-  // Dispose old weight tensors
-  weights.forEach((w) => w.dispose());
+  mutated.forEach((m) => m.dispose());
 }

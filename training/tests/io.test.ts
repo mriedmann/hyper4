@@ -39,7 +39,7 @@ describe('io', () => {
     const model = createModel();
     await saveModel(model, tmpDir);
 
-    const input = tf.randomNormal([1, 5, 5, 5]);
+    const input = tf.randomNormal([1, 5, 5, 7]);
     const original = (model.predict(input) as tf.Tensor).dataSync();
 
     const loaded = await loadModel(tmpDir);

@@ -3,7 +3,9 @@ import { createModel, cloneModelWeights, mutateWeights } from './model.js';
 import { CnnAgent } from './cnn-agent.js';
 import { GameRunner } from 'hyper4-ai/runner.js';
 import { randomAgent } from 'hyper4-ai/random-agent.js';
+import { TacticalAgent } from 'hyper4-ai/tactical-agent.js';
 import type { Agent } from 'hyper4-ai/agent.js';
+import type { PlayerId } from 'hyper4-core/types.js';
 
 export interface EvolveConfig {
   populationSize: number;
@@ -11,118 +13,150 @@ export interface EvolveConfig {
   generations: number;
   sigma: number;
   topK: number;
+  /** Temperature for softmax sampling during training (0 = greedy). */
+  temperature: number;
+  /** Fitness for a draw (wins are worth 1.0, losses 0.0). */
+  drawReward: number;
 }
 
 export const DEFAULT_CONFIG: EvolveConfig = {
   populationSize: 20,
-  gamesPerEval: 50,
+  gamesPerEval: 100,
   generations: 100,
   sigma: 0.1,
   topK: 5,
+  temperature: 0.3,
+  drawReward: 0.25,
 };
 
 interface ScoredAgent {
   model: tf.LayersModel;
-  wins: number;
-  winRate: number;
+  fitness: number;
 }
 
 /**
- * Evaluate a single CNN agent by playing it against random agents
- * and other population members.
+ * Wrap a CNN model in the tactical layer so training matches deployment.
+ */
+function makeTrainingAgent(model: tf.LayersModel, temperature: number): Agent {
+  const cnn = new CnnAgent(model, { temperature });
+  return new TacticalAgent(cnn);
+}
+
+/**
+ * Baseline opponent: tactical-random. This is what a "plays-the-obvious-moves"
+ * opponent looks like and is the floor our CNN must beat.
+ */
+const tacticalRandom: Agent = new TacticalAgent(randomAgent);
+
+/**
+ * Evaluate a single CNN agent. Shaped fitness:
+ *   win = 1.0, draw = drawReward, loss = 0.
+ * The agent is placed in each of the 4 slots to average out position bias.
+ * Most opponents are tactical-random; a fraction are current-population
+ * peers so the CNN is trained against its own weight space.
  */
 function evaluateAgent(
   model: tf.LayersModel,
   opponents: Agent[],
-  gamesPerEval: number,
+  config: EvolveConfig,
 ): number {
-  const agent = new CnnAgent(model);
-  let wins = 0;
+  const agent = makeTrainingAgent(model, config.temperature);
+  let score = 0;
 
-  for (let i = 0; i < gamesPerEval; i++) {
-    // Place the CNN agent in a random player slot
-    const slot = i % 4;
+  for (let i = 0; i < config.gamesPerEval; i++) {
+    const slot = (i % 4) as 0 | 1 | 2 | 3;
     const agents: [Agent, Agent, Agent, Agent] = [
-      randomAgent, randomAgent, randomAgent, randomAgent,
+      tacticalRandom, tacticalRandom, tacticalRandom, tacticalRandom,
     ];
     agents[slot] = agent;
 
-    // Occasionally use a population member as opponent
+    // 1-in-3 chance of replacing one opponent with a population peer
     if (opponents.length > 0 && i % 3 === 0) {
-      const oppSlot = (slot + 1) % 4;
+      const oppSlot = ((slot + 1) % 4) as 0 | 1 | 2 | 3;
       agents[oppSlot] = opponents[Math.floor(Math.random() * opponents.length)];
     }
 
     const runner = new GameRunner(agents, 500);
     const result = runner.runGame();
-    if (result.winner === (slot + 1) as 1 | 2 | 3 | 4) {
-      wins++;
+    const myPlayerId = (slot + 1) as PlayerId;
+
+    if (result.winner === myPlayerId) {
+      score += 1;
+    } else if (result.winner === null) {
+      score += config.drawReward;
     }
   }
 
-  return wins;
+  return score / config.gamesPerEval;
 }
 
 /**
  * Run the evolutionary training loop.
+ *
+ * Key improvements over a naive ES:
+ *   - Agents are wrapped in TacticalAgent during training so the CNN
+ *     learns to complement tactical play, not duplicate it.
+ *   - Shaped fitness rewards draws, so agents seek safer positions when
+ *     winning isn't possible.
+ *   - Softmax temperature sampling during training breaks out of local
+ *     optima.
+ *   - Elitism preserves the best-ever agent across generations; it is
+ *     re-evaluated each generation so its fitness doesn't grow stale.
  */
 export async function evolve(
   config: EvolveConfig = DEFAULT_CONFIG,
-  onGeneration?: (gen: number, bestWinRate: number, avgWinRate: number) => void,
+  onGeneration?: (gen: number, bestFitness: number, avgFitness: number) => void,
 ): Promise<tf.LayersModel> {
-  // Initialize population with random weights
   let population: tf.LayersModel[] = [];
   for (let i = 0; i < config.populationSize; i++) {
     population.push(createModel());
   }
 
-  let bestModel: tf.LayersModel = cloneModelWeights(population[0]);
-  let bestWinRate = 0;
+  // Elite: best-ever model across all generations
+  let elite: tf.LayersModel = cloneModelWeights(population[0]);
+  let eliteFitness = -Infinity;
 
   for (let gen = 0; gen < config.generations; gen++) {
-    // Build opponent pool from current population CNN agents
-    const opponents: Agent[] = population.map((m) => new CnnAgent(m));
+    const opponents: Agent[] = population.map((m) => makeTrainingAgent(m, config.temperature));
 
-    // Evaluate all agents
-    const scored: ScoredAgent[] = population.map((model) => {
-      const wins = evaluateAgent(model, opponents, config.gamesPerEval);
-      return { model, wins, winRate: wins / config.gamesPerEval };
-    });
+    // Evaluate population + elite (elite re-evaluated so its fitness stays fresh)
+    const scored: ScoredAgent[] = population.map((model) => ({
+      model,
+      fitness: evaluateAgent(model, opponents, config),
+    }));
+    const eliteScore = evaluateAgent(elite, opponents, config);
 
-    // Sort by fitness (win rate)
-    scored.sort((a, b) => b.winRate - a.winRate);
+    scored.sort((a, b) => b.fitness - a.fitness);
 
-    const genBestRate = scored[0].winRate;
-    const genAvgRate = scored.reduce((s, a) => s + a.winRate, 0) / scored.length;
+    const genBest = scored[0].fitness;
+    const genAvg = scored.reduce((s, a) => s + a.fitness, 0) / scored.length;
 
-    if (genBestRate > bestWinRate) {
-      bestModel.dispose();
-      bestModel = cloneModelWeights(scored[0].model);
-      bestWinRate = genBestRate;
+    // Update elite if current best is better OR elite fitness has dropped
+    // (the latter guards against the elite getting stale if the opponent pool
+    // has drifted)
+    if (genBest > eliteScore) {
+      elite.dispose();
+      elite = cloneModelWeights(scored[0].model);
+      eliteFitness = genBest;
+    } else {
+      eliteFitness = eliteScore;
     }
 
-    onGeneration?.(gen, genBestRate, genAvgRate);
+    onGeneration?.(gen, Math.max(genBest, eliteFitness), genAvg);
 
-    // Last generation — skip mutation
     if (gen === config.generations - 1) break;
 
-    // Select top K
+    // Selection + mutation
     const survivors = scored.slice(0, config.topK);
-
-    // Dispose non-survivor models
     for (let i = config.topK; i < scored.length; i++) {
       scored[i].model.dispose();
     }
 
-    // Create next generation via mutation
-    const nextPop: tf.LayersModel[] = [];
+    const nextPop: tf.LayersModel[] = survivors.map((s) => s.model);
 
-    // Keep survivors as-is
-    for (const s of survivors) {
-      nextPop.push(s.model);
-    }
+    // Always carry the elite into the next generation (don't mutate it)
+    nextPop.push(cloneModelWeights(elite));
 
-    // Fill remaining slots with mutated clones of survivors
     while (nextPop.length < config.populationSize) {
       const parent = survivors[Math.floor(Math.random() * survivors.length)].model;
       const child = cloneModelWeights(parent);
@@ -133,10 +167,6 @@ export async function evolve(
     population = nextPop;
   }
 
-  // Dispose final population
-  for (const m of population) {
-    m.dispose();
-  }
-
-  return bestModel;
+  for (const m of population) m.dispose();
+  return elite;
 }

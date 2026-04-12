@@ -4,6 +4,8 @@ import { CnnAgent } from './cnn-agent.js';
 import { loadModel } from './io.js';
 import { GameRunner } from 'hyper4-ai/runner.js';
 import { randomAgent } from 'hyper4-ai/random-agent.js';
+import { TacticalAgent } from 'hyper4-ai/tactical-agent.js';
+import type { Agent } from 'hyper4-ai/agent.js';
 import type { PlayerId } from 'hyper4-core/types.js';
 
 const modelDir = path.resolve(import.meta.dirname, '../models/best');
@@ -11,38 +13,36 @@ const games = parseInt(process.argv[2] ?? '500', 10);
 
 console.log(`Loading model from ${modelDir}...`);
 const model = await loadModel(modelDir);
-const cnnAgent = new CnnAgent(model);
 
-console.log(`Evaluating over ${games} games...\n`);
+// Deployed agent: tactical-wrapped CNN (greedy, no temperature)
+const cnnDeployed: Agent = new TacticalAgent(new CnnAgent(model));
+// Baseline: tactical-random (what a player who only plays obvious tactical moves looks like)
+const tacticalRandom: Agent = new TacticalAgent(randomAgent);
+// Pure random baseline (for comparison)
+const pureRandom: Agent = randomAgent;
 
-const wins: Record<string, number> = { cnn: 0, random: 0 };
-
-for (let i = 0; i < games; i++) {
-  const slot = i % 4;
-  const agents: [typeof randomAgent, typeof randomAgent, typeof randomAgent, typeof randomAgent] = [
-    randomAgent, randomAgent, randomAgent, randomAgent,
-  ];
-  agents[slot] = cnnAgent;
-
-  const runner = new GameRunner(agents, 500);
-  const result = runner.runGame();
-
-  if (result.winner === (slot + 1) as PlayerId) {
-    wins['cnn']++;
-  } else if (result.winner !== null) {
-    wins['random']++;
+function evalVs(opponent: Agent, label: string) {
+  const wins = { cnn: 0, other: 0, draws: 0 };
+  for (let i = 0; i < games; i++) {
+    const slot = (i % 4) as 0 | 1 | 2 | 3;
+    const agents: [Agent, Agent, Agent, Agent] = [opponent, opponent, opponent, opponent];
+    agents[slot] = cnnDeployed;
+    const runner = new GameRunner(agents, 500);
+    const result = runner.runGame();
+    if (result.winner === ((slot + 1) as PlayerId)) wins.cnn++;
+    else if (result.winner === null) wins.draws++;
+    else wins.other++;
   }
+  const pct = (n: number) => ((n / games) * 100).toFixed(1);
+  console.log(`\nvs. ${label} (${games} games):`);
+  console.log(`  CNN wins:    ${wins.cnn} (${pct(wins.cnn)}%)`);
+  console.log(`  Other wins:  ${wins.other} (${pct(wins.other)}%)`);
+  console.log(`  Draws:       ${wins.draws} (${pct(wins.draws)}%)`);
 }
 
-const cnnRate = ((wins['cnn'] / games) * 100).toFixed(1);
-const randomRate = ((wins['random'] / games) * 100).toFixed(1);
-const drawRate = (((games - wins['cnn'] - wins['random']) / games) * 100).toFixed(1);
+evalVs(pureRandom, 'pure random (no tactical)');
+evalVs(tacticalRandom, 'tactical random');
 
-console.log('Results:');
-console.log(`  CNN wins:    ${wins['cnn']} (${cnnRate}%)`);
-console.log(`  Random wins: ${wins['random']} (${randomRate}%)`);
-console.log(`  Draws:       ${games - wins['cnn'] - wins['random']} (${drawRate}%)`);
-console.log(`\nBaseline (random 4-player): 25%`);
-console.log(`CNN performance: ${cnnRate}%`);
+console.log(`\nBaseline (single agent vs 3 others): 25%`);
 
 model.dispose();

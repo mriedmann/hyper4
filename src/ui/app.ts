@@ -6,6 +6,7 @@ import { BoardRenderer } from './board.js';
 import { HudRenderer } from './hud.js';
 import { LobbyUI } from './lobby.js';
 import { randomAgent } from '../ai/random-agent.js';
+import { TacticalAgent } from '../ai/tactical-agent.js';
 import type { Agent } from '../ai/agent.js';
 import type { NetworkManager } from '../net/room.js';
 
@@ -26,7 +27,9 @@ export class App {
   private mode: 'local' | 'online' = 'local';
   private aiPlayers = new Set<PlayerId>();
   private aiTimerHandle: ReturnType<typeof setTimeout> | null = null;
-  private aiAgent: Agent = randomAgent;
+  // Default AI: tactical-random (won't block known threats without this).
+  // Upgraded to tactical-CNN after async model load.
+  private aiAgent: Agent = new TacticalAgent(randomAgent);
   private cnnLoaded = false;
 
   constructor() {
@@ -61,12 +64,14 @@ export class App {
     this.aiPlayers = aiPlayers;
 
     // Load the CNN agent on first local game with AI players.
-    // Falls back to random if loading fails.
+    // Wrap in TacticalAgent so obvious tactical moves (win-now, block) are
+    // always played regardless of what the CNN's policy says. If loading
+    // fails we keep the default tactical-random agent.
     if (aiPlayers.size > 0 && !this.cnnLoaded) {
       this.cnnLoaded = true;
       const { loadCnnAgent } = await import('../ai/load-cnn-agent.js');
       const cnn = await loadCnnAgent(MODEL_URL);
-      if (cnn) this.aiAgent = cnn;
+      if (cnn) this.aiAgent = new TacticalAgent(cnn);
     }
 
     this.game = new Game({

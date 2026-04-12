@@ -2,62 +2,89 @@ import * as tf from '@tensorflow/tfjs';
 import type { Agent } from 'hyper4-ai/agent.js';
 import type { GameState, PlayerId, Action } from 'hyper4-core/types.js';
 import { BOARD_SIZE } from 'hyper4-core/types.js';
-import { encodeState, encodeActionIndex, ACTION_SPACE_SIZE } from './encoding.js';
+import { encodeState, encodeActionIndex, INPUT_PLANES } from './encoding.js';
+
+export interface CnnAgentOptions {
+  /**
+   * Sampling temperature for training-time exploration.
+   *  - undefined or 0: greedy argmax (deterministic; used at deploy time)
+   *  - > 0: softmax-sample over valid actions, scaled by 1/temperature
+   *    (higher temperature = more exploration)
+   */
+  temperature?: number;
+}
 
 /**
  * An Agent that uses a CNN model to select actions.
  * Encodes the state, runs a forward pass, masks invalid actions,
- * and returns the highest-probability valid action.
+ * and either returns the highest-probability valid action (greedy)
+ * or samples from a temperature-softmax distribution (exploration).
  */
 export class CnnAgent implements Agent {
-  name = 'cnn';
+  name: string;
   private model: tf.LayersModel;
+  private temperature: number;
 
-  constructor(model: tf.LayersModel) {
+  constructor(model: tf.LayersModel, options: CnnAgentOptions = {}) {
     this.model = model;
+    this.temperature = options.temperature ?? 0;
+    this.name = this.temperature > 0 ? `cnn(T=${this.temperature})` : 'cnn';
   }
 
   pickAction(state: Readonly<GameState>, playerId: PlayerId, validActions: Action[]): Action {
-    // Encode state as tensor [1, 5, 5, 5] (batch of 1)
     const encoded = encodeState(state as GameState, playerId);
-    const inputTensor = tf.tensor4d([encoded], [1, BOARD_SIZE, BOARD_SIZE, 5]);
+    const inputTensor = tf.tensor4d([encoded], [1, BOARD_SIZE, BOARD_SIZE, INPUT_PLANES]);
 
-    // Forward pass
     const output = this.model.predict(inputTensor) as tf.Tensor;
     const probs = output.dataSync() as Float32Array;
 
     inputTensor.dispose();
     output.dispose();
 
-    // Build a set of valid action indices for fast lookup
-    const validIndices = new Set<number>();
-    for (const action of validActions) {
-      validIndices.add(encodeActionIndex(action));
-    }
+    // Map each valid action to its score
+    const validScores: { action: Action; score: number }[] = validActions.map((action) => ({
+      action,
+      score: probs[encodeActionIndex(action)],
+    }));
 
-    // Find the valid action with the highest probability
-    let bestIndex = -1;
-    let bestProb = -1;
-
-    for (const idx of validIndices) {
-      if (probs[idx] > bestProb) {
-        bestProb = probs[idx];
-        bestIndex = idx;
-      }
-    }
-
-    // Fallback: if something went wrong, pick first valid action
-    if (bestIndex === -1) {
+    if (validScores.length === 0) {
       return validActions[0];
     }
 
-    // Return the matching action from validActions (not decoded, to preserve exact object)
-    for (const action of validActions) {
-      if (encodeActionIndex(action) === bestIndex) {
-        return action;
-      }
+    if (this.temperature > 0) {
+      return this.sampleSoftmax(validScores);
     }
+    return this.argmax(validScores);
+  }
 
-    return validActions[0];
+  private argmax(scored: { action: Action; score: number }[]): Action {
+    let best = scored[0];
+    for (let i = 1; i < scored.length; i++) {
+      if (scored[i].score > best.score) best = scored[i];
+    }
+    return best.action;
+  }
+
+  private sampleSoftmax(scored: { action: Action; score: number }[]): Action {
+    // Temperature softmax: p_i = exp(score_i / T) / sum(exp(score_j / T))
+    const invT = 1 / this.temperature;
+    // Numerical stability: subtract max before exp
+    let maxScore = -Infinity;
+    for (const s of scored) if (s.score > maxScore) maxScore = s.score;
+
+    let sum = 0;
+    const expScores = scored.map((s) => {
+      const e = Math.exp((s.score - maxScore) * invT);
+      sum += e;
+      return e;
+    });
+
+    // Sample
+    let r = Math.random() * sum;
+    for (let i = 0; i < scored.length; i++) {
+      r -= expScores[i];
+      if (r <= 0) return scored[i].action;
+    }
+    return scored[scored.length - 1].action;
   }
 }

@@ -1,7 +1,7 @@
 import type { Agent } from './agent.js';
 import type { GameState, PlayerId, Action } from '../core/types.js';
 import { BOARD_SIZE } from '../core/types.js';
-import { encodeState, encodeActionIndex } from './encoding.js';
+import { encodeState, encodeActionIndex, INPUT_PLANES } from './encoding.js';
 
 // Minimal structural type for the TF.js model - avoids a hard dependency
 // on @tensorflow/tfjs in this file (the agent code runs in the browser
@@ -30,7 +30,7 @@ export class CnnAgent implements Agent {
 
   pickAction(state: Readonly<GameState>, playerId: PlayerId, validActions: Action[]): Action {
     const encoded = encodeState(state as GameState, playerId);
-    const inputTensor = this.tf.tensor4d([encoded], [1, BOARD_SIZE, BOARD_SIZE, 5]);
+    const inputTensor = this.tf.tensor4d([encoded], [1, BOARD_SIZE, BOARD_SIZE, INPUT_PLANES]);
 
     const output = this.model.predict(inputTensor) as { dataSync(): Float32Array; dispose(): void };
     const probs = output.dataSync();

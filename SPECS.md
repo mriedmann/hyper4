@@ -137,7 +137,10 @@ All state transitions are **immutable** - every action or skip returns a new sta
 - The board accepts input from whoever's turn it is
 - Any player slot can be toggled between Human and AI
 - Default: Player 1 human, Players 2-4 AI
-- AI players use a trained CNN agent if a bundled model is available, otherwise fall back to the random agent
+- AI players use a **tactical agent** that:
+  1. If a winning move (4-in-a-row) exists for the current player, plays it
+  2. Otherwise, if any opponent has a winning move available on their next turn, plays a move that blocks it
+  3. Otherwise, delegates to an inner agent (the trained CNN if a bundled model is available, otherwise random)
 - The CNN model (`public/models/best/`) and TensorFlow.js library are loaded dynamically on first local game start (not at initial page load) to keep the initial bundle small
 - AI moves are delayed by 400ms for visibility
 
@@ -181,6 +184,7 @@ net/     P2P networking. Depends on core/.
 
 - `agent.ts` - `Agent` interface: `pickAction(state, playerId, validActions) => Action`
 - `random-agent.ts` - Baseline agent that picks a random valid action
+- `tactical-agent.ts` - Wraps an inner agent with one-ply tactical lookahead (win-now / block-opponent)
 - `runner.ts` - `GameRunner` for headless batch execution
 - `encoding.ts` - State/action encoding for ML models (pure TypeScript, no ML dependencies)
 - `cnn-agent.ts` - Agent backed by a TensorFlow.js model; only imported when a CNN model is loaded (avoids pulling TF.js into headless/Node.js usage)
@@ -248,12 +252,14 @@ A self-contained subproject for training CNN-based agents to play Hyper4 using a
 
 The board state is encoded as a tensor suitable for CNN input:
 
-- Shape: `[5, 5, 5]` — a 5x5 spatial grid with 5 binary feature planes
+- Shape: `[5, 5, 7]` — a 5x5 spatial grid with 7 feature planes
 - Plane 0: current player's pieces (1 where the current player has a piece, 0 elsewhere)
 - Plane 1: next player's pieces
 - Plane 2: player after next's pieces
 - Plane 3: last player's pieces
 - Plane 4: current player's phase (all 1s if in moving phase, all 0s if in placing phase)
+- Plane 5: blocked cells (1 where a cell is blocked after shrink, 0 elsewhere)
+- Plane 6: turn progress (`turnNumber / 100` broadcast across the grid — gives the network awareness of pre/post-shrink phase)
 
 This relative encoding (from the perspective of the current player) means the network doesn't need to learn separate strategies per player slot.
 
@@ -270,7 +276,7 @@ The network outputs a probability distribution over all action indices. Invalid 
 
 A small CNN appropriate for the 5x5 board:
 
-- Input: `[5, 5, 5]`
+- Input: `[5, 5, 7]`
 - Conv2D (16 filters, 3x3, ReLU, same padding)
 - Conv2D (32 filters, 3x3, ReLU, same padding)
 - Flatten
@@ -284,11 +290,14 @@ The architecture is intentionally small for fast inference in the browser.
 Training uses a simple evolutionary strategy (no backpropagation through gameplay):
 
 1. **Population**: maintain N agents (each with their own CNN weights)
-2. **Evaluation**: each agent plays multiple games against a mix of random agents and other population members
-3. **Fitness**: win rate across evaluation games
+2. **Evaluation**: each agent is wrapped in a `TacticalAgent` and plays multiple games against a mix of tactical-random agents and other population members. Training against the same tactical layer the deployed agent will use means the CNN learns to complement it rather than duplicate it.
+3. **Fitness**: weighted score across games — win = 1.0, draw = 0.25, loss = 0
 4. **Selection**: top K agents survive to the next generation
 5. **Mutation**: survivors are cloned with Gaussian noise added to weights
-6. **Iteration**: repeat until convergence or generation limit
+6. **Elitism**: the best-ever agent (highest fitness across all generations) is preserved and carried forward, re-evaluated each generation so its fitness doesn't become stale
+7. **Iteration**: repeat until convergence or generation limit
+
+During training, CNN agents may use softmax sampling with a configurable temperature (default 0.3) instead of greedy argmax, which helps explore the policy space. The deployed agent uses greedy argmax.
 
 This approach is chosen because:
 - The game has no differentiable reward signal (win/lose)

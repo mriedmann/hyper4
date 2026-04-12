@@ -6,20 +6,24 @@ import type { EvolveConfig } from './evolve.js';
 
 const config: EvolveConfig = {
   ...DEFAULT_CONFIG,
-  populationSize: parseInt(process.env.POPULATION ?? '20', 10),
-  generations: parseInt(process.env.GENERATIONS ?? '100', 10),
-  gamesPerEval: parseInt(process.env.GAMES_PER_EVAL ?? '50', 10),
-  sigma: parseFloat(process.env.SIGMA ?? '0.1'),
-  topK: parseInt(process.env.TOP_K ?? '5', 10),
+  populationSize: parseInt(process.env.POPULATION ?? String(DEFAULT_CONFIG.populationSize), 10),
+  generations: parseInt(process.env.GENERATIONS ?? String(DEFAULT_CONFIG.generations), 10),
+  gamesPerEval: parseInt(process.env.GAMES_PER_EVAL ?? String(DEFAULT_CONFIG.gamesPerEval), 10),
+  sigma: parseFloat(process.env.SIGMA ?? String(DEFAULT_CONFIG.sigma)),
+  topK: parseInt(process.env.TOP_K ?? String(DEFAULT_CONFIG.topK), 10),
+  temperature: parseFloat(process.env.TEMPERATURE ?? String(DEFAULT_CONFIG.temperature)),
+  drawReward: parseFloat(process.env.DRAW_REWARD ?? String(DEFAULT_CONFIG.drawReward)),
 };
 
 console.log('Hyper4 CNN Training');
 console.log('===================');
-console.log(`Population: ${config.populationSize}`);
+console.log(`Population:  ${config.populationSize}`);
 console.log(`Generations: ${config.generations}`);
-console.log(`Games/eval: ${config.gamesPerEval}`);
-console.log(`Sigma: ${config.sigma}`);
-console.log(`Top K: ${config.topK}`);
+console.log(`Games/eval:  ${config.gamesPerEval}`);
+console.log(`Sigma:       ${config.sigma}`);
+console.log(`Top K:       ${config.topK}`);
+console.log(`Temperature: ${config.temperature}`);
+console.log(`Draw reward: ${config.drawReward}`);
 console.log();
 
 const start = performance.now();

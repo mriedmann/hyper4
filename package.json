@@ -8,7 +8,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "headless": "tsx src/headless-cli.ts"
+    "headless": "tsx src/headless-cli.ts",
+    "benchmark": "tsx src/benchmark-cli.ts"
   },
   "dependencies": {
     "@tensorflow/tfjs": "^4.22.0",

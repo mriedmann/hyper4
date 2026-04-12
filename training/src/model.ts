@@ -1,13 +1,11 @@
 import * as tf from '@tensorflow/tfjs';
-import { ACTION_SPACE_SIZE } from './encoding.js';
+import { ACTION_SPACE_SIZE, INPUT_PLANES } from './encoding.js';
 import { BOARD_SIZE } from 'hyper4-core/types.js';
-
-const INPUT_PLANES = 5;
 
 /**
  * Create the CNN model for Hyper4.
  *
- * Input: [5, 5, 5] (5x5 board, 5 feature planes)
+ * Input: [5, 5, 7] (5x5 board, 7 feature planes)
  * Output: [625] probability distribution over actions
  */
 export function createModel(): tf.LayersModel {
